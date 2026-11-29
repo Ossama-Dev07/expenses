@@ -2,13 +2,15 @@
 
 import { useState, type FormEvent } from "react";
 import Link from "next/link";
+import Image from "next/image";
 import { useRouter } from "next/navigation";
-import { ChevronLeft, Eye, EyeOff, LockKeyhole, Mail, UserRound, Wallet } from "lucide-react";
+import { ChevronLeft, Eye, EyeOff, LockKeyhole, Mail, UserRound } from "lucide-react";
+import ch7alLogo from "@/app/icon.png";
 import { supabase } from "@/lib/supabase";
 import styles from "./auth.module.css";
 
 const screens = {
-  login: ["Expense App", "Track your income and expenses", "Sign in"],
+  login: ["Ch7al", "Track your income and expenses", "Sign in"],
   register: ["Create account", "Create an account to start tracking your money", "Create account"],
   "forgot-password": ["Forgot password", "Enter your email and we’ll send you a reset link", "Send reset link"],
   "new-password": ["New password", "Create a new password for your account.", "Save password"],
@@ -76,7 +78,7 @@ export default function AuthForm({ mode }: { mode: keyof typeof screens }) {
   }
 
   return <main className={styles.screen}><section className={styles.panel}>
-    {login ? <div className={styles.logo}><Wallet size={44} /></div> :
+    {login ? <Image className={styles.logo} src={ch7alLogo} alt="" width={82} height={82} unoptimized /> :
       <Link className={styles.back} href="/login/" aria-label="Back to sign in"><ChevronLeft /></Link>}
     <header className={login ? styles.center : undefined}><h1>{title}</h1><p>{subtitle}</p></header>
     <form onSubmit={submit} className={styles.form}>

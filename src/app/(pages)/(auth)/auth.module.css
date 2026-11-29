@@ -4,8 +4,8 @@
 .panel h1 { font-size: 28px; font-weight: 750; letter-spacing: -.035em; }
 .panel header p { margin-top: 5px; line-height: 1.5; }
 .center { text-align: center; }
-.logo,.back { display: grid; place-items: center; }
-.logo { width: 74px; height: 74px; border-radius: 22px; margin: 12px auto; color: white; background: linear-gradient(145deg,#00caff,#0645fa 78%); }
+.logo { display: block; margin: 12px auto; }
+.back { display: grid; place-items: center; }
 .back { width: 38px; height: 38px; border: 1px solid #d6deeb; border-radius: 50%; margin-bottom: 30px; }
 .form { display: grid; gap: 14px; margin-top: 32px; }
 .field { display: flex; align-items: center; gap: 12px; padding: 0 14px; min-height: 50px; border: 1px solid #c9d3e3; border-radius: 12px; background: #ffffff80; }

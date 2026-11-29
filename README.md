@@ -1,4 +1,4 @@
-# Expenses
+# Ch7al
 
 Use Node.js 22 LTS or newer. From this folder run:
 
