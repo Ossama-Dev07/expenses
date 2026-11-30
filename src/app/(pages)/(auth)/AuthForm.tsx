@@ -16,6 +16,8 @@ const screens = {
   "new-password": ["New password", "Create a new password for your account.", "Save password"],
 } as const;
 
+const gmailAddress = /^[a-z0-9]+(?:\.[a-z0-9]+)*(?:\+[a-z0-9._-]+)?@gmail\.com$/i;
+
 function PasswordField({ confirm, login }: { confirm?: boolean; login?: boolean }) {
   const [visible, setVisible] = useState(false);
   const label = confirm ? "Confirm password" : "Password";
@@ -34,6 +36,7 @@ export default function AuthForm({ mode }: { mode: keyof typeof screens }) {
   const [message, setMessage] = useState("");
   const [title, subtitle, action] = screens[mode];
   const login = mode === "login";
+  const register = mode === "register";
   const reset = mode === "new-password";
 
   async function submit(event: FormEvent<HTMLFormElement>) {
@@ -41,11 +44,15 @@ export default function AuthForm({ mode }: { mode: keyof typeof screens }) {
     if (busy) return;
     const form = new FormData(event.currentTarget);
     const email = String(form.get("email") ?? "").trim();
+    if (register && !gmailAddress.test(email)) {
+      setMessage("Enter a Gmail address ending in @gmail.com.");
+      return;
+    }
     const password = String(form.get("password") ?? "");
     setBusy(true);
     setMessage("");
     try {
-      if (mode === "register") {
+      if (register) {
         const fullName = String(form.get("name") ?? "").trim();
         if (!fullName) throw new Error("Enter your full name.");
         const { data, error } = await supabase.auth.signUp({ email, password,
@@ -82,10 +89,10 @@ export default function AuthForm({ mode }: { mode: keyof typeof screens }) {
       <Link className={styles.back} href="/login/" aria-label="Back to sign in"><ChevronLeft /></Link>}
     <header className={login ? styles.center : undefined}><h1>{title}</h1><p>{subtitle}</p></header>
     <form onSubmit={submit} className={styles.form}>
-      {mode === "register" && <label className={styles.field}><UserRound aria-hidden />
+      {register && <label className={styles.field}><UserRound aria-hidden />
         <input name="name" aria-label="Full name" placeholder="Full name" autoComplete="name" required /></label>}
       {!reset && <label className={styles.field}><Mail aria-hidden /><input name="email" aria-label="Email"
-        type="email" placeholder="Email" autoComplete="email" required /></label>}
+        type="email" placeholder={register ? "you@gmail.com" : "Email"} autoComplete="email" required /></label>}
       {mode !== "forgot-password" && <PasswordField login={login} />}
       {reset && <PasswordField confirm />}
       {login && <Link className={styles.forgot} href="/forgot-password/">Forgot password?</Link>}
