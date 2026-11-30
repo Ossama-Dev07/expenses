@@ -8,14 +8,19 @@ import type { User } from "@supabase/supabase-js";
 import { Spinner } from "@/components/ui/spinner";
 import { supabase } from "@/lib/supabase";
 import { IncomeSetup } from "./income-setup";
+import { loadTracker, removeExpense, writeExpense, writeIncome, writeProfile, type Expense, type Ledger } from "./ledger";
 import "./tracker.css";
 
-export const categories = ["Food", "Transport", "Shopping", "Other"] as const;
-export type Category = (typeof categories)[number];
-export type Expense = { id: string; title: string; amount: number; category: Category; date: string };
-export type Ledger = { expenses: Expense[]; salaries: Record<string, number>; bonuses: Record<string, number> };
-const emptyLedger: Ledger = { expenses: [], salaries: {}, bonuses: {} };
-const Context = createContext<{ user: User; ledger: Ledger; save: (ledger: Ledger) => void } | null>(null);
+type Tracker = {
+  user: User;
+  fullName: string;
+  ledger: Ledger;
+  saveExpense: (expense: Expense, editing: boolean) => Promise<void>;
+  deleteExpense: (id: string) => Promise<void>;
+  saveIncome: (field: "salaries" | "bonuses", month: string, amount: number) => Promise<void>;
+  saveProfile: (name: string) => Promise<void>;
+};
+const Context = createContext<Tracker | null>(null);
 
 function currentMonth() {
   const now = new Date();
@@ -40,9 +45,11 @@ export function TrackerLayout({ children }: { children: ReactNode }) {
   const router = useRouter();
   const path = usePathname().replace(/\/$/, "") || "/";
   const [user, setUser] = useState<User | null>(null);
-  const [loaded, setLoaded] = useState<{ key: string; ledger: Ledger } | null>(null);
+  const [loaded, setLoaded] = useState<({ userId: string } & Awaited<ReturnType<typeof loadTracker>>) | null>(null);
+  const [failedUser, setFailedUser] = useState("");
+  const [retry, setRetry] = useState(0);
   const [month, setMonth] = useState(currentMonth);
-  const key = user ? "expenses.ledger." + user.id : "";
+  const userId = user?.id ?? "";
 
   useEffect(() => {
     const refresh = () => setMonth(currentMonth());
@@ -68,38 +75,63 @@ export function TrackerLayout({ children }: { children: ReactNode }) {
   }, [router]);
 
   useEffect(() => {
-    if (!key) return;
-    let ledger = emptyLedger;
-    try {
-      const stored = localStorage.getItem(key);
-      if (stored) ledger = JSON.parse(stored);
-    } catch {
-      // The tracker can still show its empty state when storage is unavailable.
-    }
-    setLoaded({ key, ledger });
-  }, [key]);
+    if (!userId) return;
+    let cancelled = false;
+    loadTracker(userId).then(
+      (result) => { if (!cancelled) setLoaded({ userId, ...result }); },
+      () => { if (!cancelled) setFailedUser(userId); },
+    );
+    return () => { cancelled = true; };
+  }, [userId, retry]);
 
-  if (!user || loaded?.key !== key) {
+  if (userId && failedUser === userId) {
+    return <main className="tracker"><div className="tracker-main">
+      <p role="alert">Could not load your tracker from Supabase.</p>
+      <button type="button" className="tracker-button" onClick={() => { setFailedUser(""); setRetry((value) => value + 1); }}>Try again</button>
+    </div></main>;
+  }
+  if (!user || loaded?.userId !== userId) {
     return <main className="grid min-h-dvh place-items-center"><Spinner className="size-8 text-primary" aria-label="Loading account" /></main>;
   }
 
-  function save(ledger: Ledger) {
-    localStorage.setItem(key, JSON.stringify(ledger));
-    setLoaded({ key, ledger });
+  function updateLedger(update: (ledger: Ledger) => Ledger) {
+    setLoaded((current) => current?.userId === userId ? { ...current, ledger: update(current.ledger) } : current);
   }
 
   const ledger = loaded.ledger;
   const setup = Object.keys(ledger.salaries).length === 0 ? "salary" :
     Object.hasOwn(ledger.bonuses, month) ? null : "bonus";
   if (setup) {
-    return <div className="tracker"><IncomeSetup key={setup + month} kind={setup} month={month} onSave={(amount) => {
+    return <div className="tracker"><IncomeSetup key={setup + month} kind={setup} month={month} onSave={async (amount) => {
       const field = setup === "salary" ? "salaries" : "bonuses";
-      save({ ...ledger, [field]: { ...ledger[field], [month]: amount } });
+      await writeIncome(userId, field, { [month]: amount }, true);
+      const result = await loadTracker(userId);
+      setLoaded((current) => current?.userId === userId ? { userId, ...result } : current);
     }} /></div>;
   }
 
   return (
-    <Context.Provider value={{ user, ledger: loaded.ledger, save }}>
+    <Context.Provider value={{
+      user, ledger, fullName: loaded.fullName || String(user.user_metadata.full_name || ""),
+      saveExpense: async (expense, editing) => {
+        await writeExpense(userId, expense, editing);
+        updateLedger((current) => ({ ...current, expenses: editing
+          ? current.expenses.map((entry) => entry.id === expense.id ? expense : entry)
+          : [expense, ...current.expenses] }));
+      },
+      deleteExpense: async (id) => {
+        await removeExpense(userId, id);
+        updateLedger((current) => ({ ...current, expenses: current.expenses.filter((entry) => entry.id !== id) }));
+      },
+      saveIncome: async (field, date, amount) => {
+        await writeIncome(userId, field, { [date]: amount });
+        updateLedger((current) => ({ ...current, [field]: { ...current[field], [date]: amount } }));
+      },
+      saveProfile: async (fullName) => {
+        await writeProfile(userId, fullName);
+        setLoaded((current) => current?.userId === userId ? { ...current, fullName } : current);
+      },
+    }}>
       <div className="tracker">
         <main className="tracker-main">{children}</main>
         <nav className="tracker-nav" aria-label="Main navigation">

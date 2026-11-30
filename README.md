@@ -7,6 +7,6 @@ npm install
 npm run dev
 ```
 
-Open http://localhost:3000 and sign in to access Home, Analytics, Add expense, Income, and Profile. Expense and income records are stored in the current browser for the signed-in account. The bundled .env.local contains the expenses project's browser URL and publishable key. If deploying later, set the same NEXT_PUBLIC_ variables in the build environment.
+Open http://localhost:3000 and sign in to access Home, Analytics, Add expense, Income, and Profile. Expenses, income, and profile edits are stored in Supabase for the signed-in account. Existing browser records are imported when their owner opens the tracker in that browser. Set `NEXT_PUBLIC_SUPABASE_URL` and `NEXT_PUBLIC_SUPABASE_PUBLISHABLE_KEY` in your local and deployment environments.
 
 Run `npm run typecheck` and `npm run build` to verify the project. Next.js writes static files to out/. Add components using `npx shadcn@latest add <component>`.

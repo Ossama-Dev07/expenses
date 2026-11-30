@@ -2,13 +2,14 @@
 
 import Link from "next/link";
 import { useRouter, useSearchParams } from "next/navigation";
-import { Bell, CalendarDays, CarFront, ChartNoAxesColumnIncreasing, ChevronLeft, ChevronRight, Ellipsis, Gift, LogOut, NotebookText, Plus, RefreshCw, ShoppingCart, Tag, Trash2, Wallet } from "lucide-react";
+import { Bell, CalendarDays, CarFront, ChartNoAxesColumnIncreasing, ChevronLeft, ChevronRight, Ellipsis, Gift, House, LogOut, NotebookText, Plus, RefreshCw, ShoppingCart, Tag, Trash2, Wallet } from "lucide-react";
 import { useRef, useState, type FormEvent, type ReactNode } from "react";
 import { supabase } from "@/lib/supabase";
 import { DatePicker } from "@/components/ui/date-picker";
-import { categories, useTracker, type Category, type Expense, type Ledger } from "./layout";
+import { useTracker } from "./layout";
+import { allCategories, categories, type Category, type Expense, type Ledger } from "./ledger";
 
-const icons = { Food: MealIcon, Transport: CarFront, Shopping: ShoppingCart, Other: Ellipsis };
+const icons = { Food: MealIcon, Transport: CarFront, Shopping: ShoppingCart, Housing: House, Subscriptions: RefreshCw, Other: Ellipsis };
 
 function MealIcon({ size }: { size: number }) {
   return <svg aria-hidden="true" width={size} height={size} viewBox="0 0 24 24" fill="currentColor">
@@ -28,8 +29,8 @@ function salaryAt(ledger: Ledger, month: string) {
 }
 
 function Header({ title, back, action }: { title: string; back?: string; action?: ReactNode }) {
-  const { user } = useTracker();
-  const name = String(user.user_metadata.full_name || user.email || "Account");
+  const { user, fullName } = useTracker();
+  const name = fullName || user.email || "Account";
   const initials = name.split(/\s+/).slice(0, 2).map((part) => part[0]).join("").toUpperCase();
   return <header className="tracker-header">
     {back ? <Link className="tracker-circle" href={back} aria-label="Go back"><ChevronLeft /></Link> :
@@ -67,13 +68,13 @@ function sortedExpenses(expenses: Expense[]) {
 }
 
 export function Home() {
-  const { user, ledger } = useTracker();
+  const { fullName, ledger } = useTracker();
   const [month, setMonth] = useState(currentMonth);
   const salary = salaryAt(ledger, month);
   const bonus = ledger.bonuses[month] ?? 0;
   const expenses = sortedExpenses(ledger.expenses.filter((expense) => expense.date.startsWith(month)));
   const spent = sum(expenses);
-  const name = String(user.user_metadata.full_name || "").trim().split(/\s+/)[0];
+  const name = fullName.trim().split(/\s+/)[0];
   return <>
     <Header title={name ? "Welcome back, " + name : "Home"} />
     <section className="tracker-hero">
@@ -124,7 +125,7 @@ export function Analytics() {
       </li>)}</ul>
     </section>
     <h2>Category breakdown</h2>
-    <ul className="tracker-card tracker-list">{categories.map((category) => {
+    <ul className="tracker-card tracker-list">{allCategories.filter((category) => categories.some((item) => item === category) || filtered.some((entry) => entry.category === category)).map((category) => {
       const amount = sum(filtered.filter((expense) => expense.category === category));
       const percent = total ? Math.round(amount / total * 100) : 0;
       return <li key={category} className="tracker-row"><CategoryIcon category={category} />
@@ -140,33 +141,38 @@ export function AddExpense() {
 }
 
 function ExpenseForm({ expense }: { expense?: Expense }) {
-  const { ledger, save } = useTracker();
+  const { saveExpense } = useTracker();
   const router = useRouter();
   const [category, setCategory] = useState<Category>(expense?.category ?? "Food");
   const [date, setDate] = useState(expense?.date ?? dayKey());
   const [message, setMessage] = useState("");
-  function submit(event: FormEvent<HTMLFormElement>) {
+  const [busy, setBusy] = useState(false);
+  const options: readonly Category[] = expense && !categories.some((item) => item === expense.category)
+    ? [...categories, expense.category] : categories;
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
+    if (busy) return;
     const form = new FormData(event.currentTarget);
     const title = String(form.get("title")).trim();
     if (!title) { setMessage("Enter an expense title."); return; }
+    setBusy(true);
     try {
       const entry = { id: expense?.id ?? crypto.randomUUID(), title, amount: Number(form.get("amount")), category, date };
-      const expenses = expense ? ledger.expenses.map((item) => item.id === expense.id ? entry : item) : [entry, ...ledger.expenses];
-      save({ ...ledger, expenses });
+      await saveExpense(entry, Boolean(expense));
       router.push(expense ? expenseHref(entry.id) : "/expenses/");
-    } catch { setMessage("Could not save the expense on this device."); }
+    } catch { setMessage("Could not save the expense to Supabase."); }
+    finally { setBusy(false); }
   }
   return <>
     <Header title={expense ? "Edit expense" : "Add expense"} back={expense ? expenseHref(expense.id) : "/"} />
     <form className="tracker-form" onSubmit={submit}>
       <label className="tracker-card tracker-pad tracker-amount">Amount<span><input name="amount" type="number" inputMode="decimal" min="0.01" step="0.01" placeholder="0.00" defaultValue={expense?.amount} required /> DH</span></label>
-      <fieldset><legend>Category</legend><div className="tracker-categories">{categories.map((option) =>
+      <fieldset><legend>Category</legend><div className="tracker-categories">{options.map((option) =>
         <label key={option}><input className="sr-only" type="radio" name="category" checked={category === option} onChange={() => setCategory(option)} />
           <CategoryIcon category={option} /><span>{option}</span></label>)}</div></fieldset>
       <label>Title<input name="title" placeholder="e.g., Lunch" maxLength={100} defaultValue={expense?.title} required /></label>
       <div className="tracker-date-field"><span>Date</span><DatePicker label="Expense date" value={date} onChange={setDate} /></div>
-      <button className="tracker-button">{expense ? "Save changes" : "Save expense"}</button>
+      <button className="tracker-button" disabled={busy}>{expense ? "Save changes" : "Save expense"}</button>
       {message && <p role="status">{message}</p>}
     </form>
   </>;
@@ -174,21 +180,26 @@ function ExpenseForm({ expense }: { expense?: Expense }) {
 
 export function ExpenseDetails() {
   const params = useSearchParams();
-  const { ledger, save } = useTracker();
+  const { ledger, deleteExpense } = useTracker();
   const router = useRouter();
   const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
   const confirmation = useRef<HTMLDialogElement>(null);
   const expense = ledger.expenses.find(({ id }) => id === params.get("id"));
   if (!expense) return <><Header title="Expense details" back="/expenses/" /><p className="tracker-card tracker-empty">Expense not found.</p></>;
   if (params.get("edit") === "1") return <ExpenseForm key={expense.id} expense={expense} />;
 
-  function deleteExpense() {
-    if (!expense) return;
-    confirmation.current?.close();
+  async function confirmDelete() {
+    if (!expense || busy) return;
+    setBusy(true);
     try {
-      save({ ...ledger, expenses: ledger.expenses.filter(({ id }) => id !== expense.id) });
+      await deleteExpense(expense.id);
+      confirmation.current?.close();
       router.replace("/expenses/");
-    } catch { setMessage("Could not delete the expense on this device."); }
+    } catch {
+      confirmation.current?.close();
+      setMessage("Could not delete the expense from Supabase.");
+    } finally { setBusy(false); }
   }
 
   return <>
@@ -217,7 +228,7 @@ export function ExpenseDetails() {
         <p id="delete-expense-description">This will permanently remove “{expense.title}” for {money(expense.amount)}.</p>
         <div className="tracker-grid">
           <button type="button" className="tracker-button tracker-outline" onClick={() => confirmation.current?.close()}>Cancel</button>
-          <button type="button" className="tracker-button tracker-delete" onClick={deleteExpense}>Delete expense</button>
+          <button type="button" className="tracker-button tracker-delete" disabled={busy} onClick={confirmDelete}>Delete expense</button>
         </div>
       </div>
     </dialog>
@@ -229,7 +240,7 @@ export function Expenses() {
   const { ledger } = useTracker();
   const filters = ["All", ...categories] as const;
   const [search, setSearch] = useState("");
-  const [category, setCategory] = useState<Category | "All">("All");
+  const [category, setCategory] = useState<(typeof filters)[number]>("All");
   const [month, setMonth] = useState("");
   const expenses = sortedExpenses(ledger.expenses.filter((expense) =>
     (!month || expense.date.startsWith(month)) && (category === "All" || expense.category === category) && expense.title.toLowerCase().includes(search.trim().toLowerCase())));
@@ -257,25 +268,28 @@ export function Expenses() {
 }
 
 export function Income() {
-  const { ledger, save } = useTracker();
+  const { ledger, saveIncome } = useTracker();
   const [month, setMonth] = useState(currentMonth);
   const [editing, setEditing] = useState<"salaries" | "bonuses" | null>(null);
   const [editMonth, setEditMonth] = useState(currentMonth);
   const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
   const salary = salaryAt(ledger, month);
   const bonus = ledger.bonuses[month] ?? 0;
-  function submit(event: FormEvent<HTMLFormElement>) {
+  async function submit(event: FormEvent<HTMLFormElement>) {
     event.preventDefault();
-    if (!editing) return;
+    if (!editing || busy) return;
     const form = new FormData(event.currentTarget);
     const date = editMonth;
     const amount = Number(form.get("amount"));
+    setBusy(true);
     try {
-      save({ ...ledger, [editing]: { ...ledger[editing], [date]: amount } });
+      await saveIncome(editing, date, amount);
       setMonth(date);
       setEditing(null);
       setMessage("Income saved.");
-    } catch { setMessage("Could not save income on this device."); }
+    } catch { setMessage("Could not save income to Supabase."); }
+    finally { setBusy(false); }
   }
   return <>
     <Header title="Income" action={<Link className="tracker-circle tracker-end" href="/analytics/" aria-label="Analytics"><ChartNoAxesColumnIncreasing size={21} aria-hidden /></Link>} />
@@ -302,15 +316,15 @@ export function Income() {
       <h2>{editing === "salaries" ? "Edit salary" : "Monthly bonus"}</h2>
       <label>Amount (DH)<input name="amount" type="number" min="0" step="0.01" defaultValue={editing === "salaries" ? salary : bonus} required /></label>
       <div className="tracker-date-field"><span>{editing === "salaries" ? "Effective from" : "Month"}</span><DatePicker mode="month" label={editing === "salaries" ? "Effective from" : "Bonus month"} value={editMonth} onChange={setEditMonth} /></div>
-      <div className="tracker-grid"><button type="button" className="tracker-button tracker-outline" onClick={() => setEditing(null)}>Cancel</button><button className="tracker-button">Save</button></div>
+      <div className="tracker-grid"><button type="button" className="tracker-button tracker-outline" disabled={busy} onClick={() => setEditing(null)}>Cancel</button><button className="tracker-button" disabled={busy}>Save</button></div>
     </form>}
     {message && <p role="status">{message}</p>}
   </>;
 }
 
 export function Profile() {
-  const { user } = useTracker();
-  const name = String(user.user_metadata.full_name || user.email || "Account");
+  const { user, fullName, saveProfile } = useTracker();
+  const name = fullName || user.email || "Account";
   const [message, setMessage] = useState("");
   const [busy, setBusy] = useState(false);
   const [editing, setEditing] = useState(false);
@@ -320,8 +334,7 @@ export function Profile() {
     if (!fullName) { setMessage("Enter your full name."); return; }
     setBusy(true);
     try {
-      const { error } = await supabase.auth.updateUser({ data: { full_name: fullName } });
-      if (error) throw error;
+      await saveProfile(fullName);
       setEditing(false);
       setMessage("Profile saved.");
     } catch (error) { setMessage(error instanceof Error ? error.message : "Could not save your profile."); }
@@ -340,7 +353,7 @@ export function Profile() {
       <Link className="tracker-row" href="/forgot-password/"><span className="tracker-icon"><Bell size={20} /></span><strong>Reset password</strong><ChevronRight size={18} className="tracker-end" /></Link>
     </div>
     {editing && <form className="tracker-form tracker-card tracker-pad" onSubmit={updateName}>
-      <label>Full name<input name="name" defaultValue={String(user.user_metadata.full_name || "")} autoComplete="name" required /></label>
+      <label>Full name<input name="name" defaultValue={fullName} autoComplete="name" required /></label>
       <button className="tracker-button" disabled={busy}>Save changes</button>
     </form>}
     <button type="button" className="tracker-card tracker-row tracker-row-button tracker-danger" disabled={busy} onClick={async () => {

@@ -6,18 +6,24 @@ import { useState, type FormEvent } from "react";
 export function IncomeSetup({ kind, month, onSave }: {
   kind: "salary" | "bonus";
   month: string;
-  onSave: (amount: number) => void;
+  onSave: (amount: number) => Promise<void>;
 }) {
   const salary = kind === "salary";
   const title = salary ? "Set up your salary" : "This month’s bonus";
   const Icon = salary ? Wallet : Gift;
   const [message, setMessage] = useState("");
+  const [busy, setBusy] = useState(false);
 
-  function save(amount: number) {
+  async function save(amount: number) {
+    if (busy) return;
+    setBusy(true);
+    setMessage("");
     try {
-      onSave(amount);
+      await onSave(amount);
     } catch {
-      setMessage("Could not save on this device. Try again.");
+      setMessage("Could not save to Supabase. Try again.");
+    } finally {
+      setBusy(false);
     }
   }
 
@@ -39,8 +45,8 @@ export function IncomeSetup({ kind, month, onSave }: {
       </label>
       <p className="tracker-setup-note">{salary ? <><RefreshCw size={19} aria-hidden />Repeats monthly</> :
         <><CalendarDays size={19} aria-hidden />{new Date(month + "-01T00:00:00").toLocaleDateString("en", { month: "long", year: "numeric" })}</>}</p>
-      <button className="tracker-button">{salary ? "Continue" : "Add bonus"}</button>
-      {!salary && <button type="button" className="tracker-button tracker-outline" onClick={() => save(0)}>Skip for now</button>}
+      <button className="tracker-button" disabled={busy}>{salary ? "Continue" : "Add bonus"}</button>
+      {!salary && <button type="button" className="tracker-button tracker-outline" disabled={busy} onClick={() => save(0)}>Skip for now</button>}
       {message && <p role="alert">{message}</p>}
     </form>
   </main>;
